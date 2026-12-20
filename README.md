@@ -1,51 +1,49 @@
-![](assets/banner.png)
-
-<div align="center">
-	<img src="https://img.shields.io/badge/📩-tcyeee@outlook.com-red">
-	<!-- last commit -->
-	<img src="https://img.shields.io/github/last-commit/tcyeee/obsidian-image-cluster">
-	<!-- release -->
-	<img src="https://img.shields.io/github/v/release/tcyeee/obsidian-image-cluster">
-	<!-- license -->
-	<img src="https://img.shields.io/github/license/tcyeee/obsidian-image-cluster">
-	<!-- stars -->
-	<img src="https://img.shields.io/github/stars/tcyeee/obsidian-image-cluster">
-</div>
-
-<br>
-
-<div align="center"><a href="i18n/README.zh.md">中文</a> ｜ English</div>
-
 # Image Cluster
 
-Image Cluster helps you arrange multiple images into a clean, organized group in your Obsidian notes. The animation shows all available interactions.
+Put three travel photos side by side in your Obsidian journal. Click the grid icon on the first photo, then drag in the other two. Click any thumbnail to see the original.
 
-![](assets/0.gif)
-## Installation
+![Live Preview illustration showing the four-square Group images button on one photo, two more photos being dragged in and all three thumbnails side by side](assets/group-en.png)
 
-### Install from Obsidian
+[简体中文](i18n/README.zh.md) · [View in the Obsidian directory](https://community.obsidian.md/plugins/image-cluster) · [Watch the demo (GIF)](assets/0.gif)
 
-1. Open **Settings → Community plugins** in Obsidian.
-2. Select **Browse** and search for **Image Cluster**.
-3. Select **Install**, then enable the plugin.
+## Install
 
-### Install manually
+In **Obsidian 1.13.4 or later**, open **Settings → Community plugins → Browse**. Search for **Image Cluster**, select **Install**, then **Enable**.
 
-1. Open the [Image Cluster download page](https://community.obsidian.md/plugins/image-cluster).
-2. Download the plugin and follow the installation instructions on the page.
-3. Open **Settings → Community plugins** in Obsidian and enable **Image Cluster**.
+For a manual install, download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/tcyeee/obsidian-image-cluster/releases/latest). Put all three in `.obsidian/plugins/image-cluster/` inside your vault. Restart Obsidian and enable **Image Cluster** under **Community plugins**.
 
-## Advanced options
+## Make your first row
 
-These options are saved automatically in the first line of an `imgs` block. You can also edit their values manually when you need more precise control.
+1. On desktop, open a note in **Live Preview**. Embed three photos from your vault, one per line. Try `![[arch.jpg]]` with your own filename. Move the cursor to a blank line so you can see the photos.
+2. Hover over the first photo and click the **four-square icon** in the top right (**Group images**). The photo becomes a thumbnail. If you put several images on that line, they all join the group. If the icon is missing, right-click the image line in the editor and choose **Group images**.
+3. Drag the other photos **one at a time** to the right of the thumbnail. Release when the group lights up. Drag within the group to reorder photos. If the third wraps to another row, click the sliders in the top right of the group and choose **S**.
 
-| Option | What it changes | Initial value | Available values |
+Dragging into a group works within the **same note**. Save web images to your vault first. If the photo won’t drop, check **Settings → Image Cluster → Drag images in/out of groups**.
+
+## Change the layout or undo a group
+
+- **Keep the full frame.** In the group’s sliders menu, switch from **Grid** (square thumbnails) to **Masonry** (original proportions). In the full-size preview, use **←** and **→** to browse and **Esc** to close.
+- **Undo a recent edit.** Use `Cmd+Z` on macOS or `Ctrl+Z` on Windows and Linux in the editor. To take one image out later, drag it back into the note or right-click it and choose **Remove from group**. This puts it below the group. When only one image remains, it becomes a regular embed.
+- **Restore all embeds.** In Source mode, remove the opening ```` ```imgs ```` line, the closing ```` ``` ```` line and any settings line ending in `;;`. Keep the image lines. This also works with the plugin disabled.
+
+Grouping moves the embeds into an `imgs` code block in the note. The original files stay where they are. Thumbnails are cached in `.obsidian/plugins/image-cluster/cache/` by default.
+
+> **Delete image** can remove the original file without a prompt. Your vault’s deletion settings apply. Other notes can lose their images. Editor undo only restores text. Use **Remove from group** to keep the file.
+
+## Fine-tune a group
+
+The sliders menu saves your choices on the first line inside the block. To edit it by hand, join options with `&` and end the line with `;;`, for example `layout=masonry&size=150&gap=8;;`. Keep one embed per line and captions outside the block.
+
+| Option | Effect | Default | Values |
 | --- | --- | --- | --- |
-| `size` | Image width and height | `150` | `50`–`500` px |
-| `gap` | Space between images | `8` | `0`–`50` px |
-| `radius` | Image corner roundness | `10` | `0`–`50` px |
-| `shadow` | Shows an image shadow | `false` | `true` or `false` |
-| `border` | Shows an image border | `false` | `true` or `false` |
-| `hidden` | Blurs the images and prevents them from being opened | `false` | `true` or `false` |
-| `limit` | Shows no more than three rows until expanded | `false` | `true` or `false` |
-| `padding-left` | Moves the image group to the right | `0` | Any number from `0` px |
+| `layout` | Thumbnail layout | `grid` | `grid`, `masonry` |
+| `size` | Thumbnail width | `150` | 50–500 px |
+| `gap` | Space between thumbnails | `8` | 0–50 px |
+| `radius` | Corner radius | `10` | 0–50 px |
+| `shadow` | Add a shadow | `false` | `true`, `false` |
+| `border` | Add a border | `false` | `true`, `false` |
+| `hidden` | Blur and disable preview | `false` | `true`, `false` |
+| `limit` | Limit grid to three rows. Click **+N** to expand. | `false` | `true`, `false` |
+| `padding-left` | Indent the group | `0` | 0 px or more |
+
+[MIT License](LICENSE) · © 2025 [tcyeee](mailto:tcyeee@outlook.com)

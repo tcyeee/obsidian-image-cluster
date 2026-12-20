@@ -1,53 +1,49 @@
-![](../assets/banner.png)
-
-<div align="center">
-	<img src="https://img.shields.io/badge/📩-tcyeee@outlook.com-red">
-	<!-- last commit -->
-	<img src="https://img.shields.io/github/last-commit/tcyeee/obsidian-image-cluster">
-	<!-- release -->
-	<img src="https://img.shields.io/github/v/release/tcyeee/obsidian-image-cluster">
-	<!-- license -->
-	<img src="https://img.shields.io/github/license/tcyeee/obsidian-image-cluster">
-	<!-- stars -->
-	<img src="https://img.shields.io/github/stars/tcyeee/obsidian-image-cluster">
-</div>
-
-<br>
-
-
-
-<div align="center">中文 ｜ <a href="../README.md">English</a></div>
-
 # Image Cluster
 
-Image Cluster 可以将笔记中的多张图片整齐地组合在一起，让内容更美观、更有条理。动图展示了插件的全部操作。
-![Image Cluster 操作演示](../assets/0.gif)
+写旅行日记时，想把三张照片放在同一排？在 Obsidian 里点第一张图上的四格按钮，再把另外两张拖进去。想看细节，点缩略图就能打开原图。
+
+![实时预览操作示意图，点击第一张照片右上角的四格「组合图片」按钮，依次拖入另外两张，三张缩略图并排显示](../assets/group-zh.png)
+
+[English](../README.md) · [在 Obsidian 插件目录中查看](https://community.obsidian.md/plugins/image-cluster) · [观看操作演示（GIF）](../assets/0.gif)
 
 ## 安装
 
-### 在 Obsidian 中安装
+使用 **Obsidian 1.13.4 或更高版本**，打开 **设置 → 第三方插件 → 浏览**，搜索 **Image Cluster**，点击 **安装**，然后 **启用**。
 
-1. 打开 Obsidian 的**设置 → 第三方插件**。
-2. 点击**浏览**，搜索 **Image Cluster**。
-3. 点击**安装**，然后启用插件。
+如需手动安装，从 [最新发布页](https://github.com/tcyeee/obsidian-image-cluster/releases/latest) 下载 `main.js`、`manifest.json` 和 `styles.css`，一起放进仓库内的 `.obsidian/plugins/image-cluster/` 文件夹。重启 Obsidian，在 **第三方插件** 中启用 **Image Cluster**。
 
-### 手动安装
+## 第一次把三张图排在一起
 
-1. 打开 [Image Cluster 下载页面](https://community.obsidian.md/plugins/image-cluster)。
-2. 下载插件，并按照页面上的说明完成安装。
-3. 打开 Obsidian 的**设置 → 第三方插件**，启用 **Image Cluster**。
+1. 在桌面端用 **实时预览** 编辑笔记。把仓库里的三张照片插入同一篇笔记，每张单独一行。可以输入 `![[arch.jpg]]`，把文件名换成自己的。把光标移到空行，确认能看到照片。
+2. 鼠标悬停在第一张图上，点击右上角的 **四格按钮（组合图片）**，照片就会变成缩略图。如果同一行有多张图，它们会一起成组。没看到按钮时，也可以在编辑器里右键点击图片所在行，选择 **组合图片**。
+3. 把另外两张图 **逐张** 拖到缩略图右侧，看到图片组高亮就松手。在组内拖动可以换顺序。如果第三张换行了，点图片组右上角的滑杆图标，选 **S** 缩小尺寸。
 
-## 进阶操作说明
+只能从 **同一篇笔记** 拖入图片。网络图片请先保存到仓库。如果拖不进去，检查 **设置 → Image Cluster → 拖拽图片进出图片组** 是否开启。
 
-下面这些设置会自动保存在 `imgs` 图片组的第一行。如果需要更精细地调整样式，也可以手动修改对应的值。
+## 调整布局或取消分组
 
-| 变量 | 作用 | 初始值 | 可用值 |
+- **想保留完整画面**，点图片组右上角的滑杆图标，把 **网格** 换成 **瀑布流**，方形缩略图就会按原图比例显示。点开大图后，用 **←** 和 **→** 翻看，按 **Esc** 关闭。
+- **刚刚放错了图**，在编辑器里按 `Cmd+Z`（macOS）或 `Ctrl+Z`（Windows、Linux）撤销。稍后想移出某张图，可以把它拖回正文，或右键选 **从组中移除**，让它单独显示在组下方。组里只剩一张时，最后一张会自动恢复成独立图片。
+- **想一次拆开整组**，切到源码模式，删掉开头的 ```` ```imgs ```` 和结尾的 ```` ``` ```` 两行。如果还有以 `;;` 结尾的设置行，也一起删掉。保留每一行图片引用即可，停用插件后也能这样恢复。
+
+组合图片会把笔记中的图片引用移入 `imgs` 代码块，原图文件留在原处。缩略图默认缓存在 `.obsidian/plugins/image-cluster/cache/`。
+
+> **删除图片** 会删除原图文件，可能不经确认就让其他笔记里的引用失效。文件去向取决于仓库的删除设置。编辑器撤销只能恢复文本。要保留原图，请选 **从组中移除**。
+
+## 微调图片组
+
+在图片组设置面板里做的调整会自动保存到代码块内的第一行。手动修改时，用 `&` 连接各项，末尾加 `;;`，例如 `layout=masonry&size=150&gap=8;;`。每行只放一张图，图注写在代码块外。
+
+| 选项 | 作用 | 默认值 | 可用值 |
 | --- | --- | --- | --- |
-| `size` | 图片的宽度和高度 | `150` | `50`–`500` 像素 |
-| `gap` | 图片之间的间距 | `8` | `0`–`50` 像素 |
-| `radius` | 图片圆角大小 | `10` | `0`–`50` 像素 |
-| `shadow` | 是否显示图片阴影 | `false` | `true` 或 `false` |
-| `border` | 是否显示图片边框 | `false` | `true` 或 `false` |
-| `hidden` | 是否模糊图片并禁止点击查看 | `false` | `true` 或 `false` |
-| `limit` | 是否最多显示三行图片，点击后可展开 | `false` | `true` 或 `false` |
-| `padding-left` | 图片组向右移动的距离 | `0` | 不小于 `0` 的像素值 |
+| `layout` | 方形网格或保留原图比例的瀑布流 | `grid` | `grid`、`masonry` |
+| `size` | 缩略图宽度 | `150` | 50–500 像素 |
+| `gap` | 图片间距 | `8` | 0–50 像素 |
+| `radius` | 圆角半径 | `10` | 0–50 像素 |
+| `shadow` | 显示阴影 | `false` | `true`、`false` |
+| `border` | 显示边框 | `false` | `true`、`false` |
+| `hidden` | 模糊缩略图并禁止点击预览 | `false` | `true`、`false` |
+| `limit` | 网格最多显示三行，点击 **+N** 展开 | `false` | `true`、`false` |
+| `padding-left` | 图片组左侧留白 | `0` | 不小于 0 的像素值 |
+
+[MIT 许可证](../LICENSE) · © 2025 [tcyeee](mailto:tcyeee@outlook.com)
