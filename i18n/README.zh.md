@@ -4,7 +4,9 @@
 
 ![实时预览操作示意图，点击第一张照片右上角的四格「组合图片」按钮，依次拖入另外两张，三张缩略图并排显示](../assets/group-zh.png)
 
-[English](../README.md) · [在 Obsidian 插件目录中查看](https://community.obsidian.md/plugins/image-cluster) · [观看操作演示（GIF）](../assets/0.gif)
+![Image Cluster 实录：将照片拖入图片组，调整缩略图大小，再把照片移回正文](../assets/0.gif)
+
+[English](../README.md) · [在 Obsidian 插件目录中查看](https://community.obsidian.md/plugins/image-cluster)
 
 ## 安装
 

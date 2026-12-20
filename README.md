@@ -4,7 +4,9 @@ Put three travel photos side by side in your Obsidian journal. Click the grid ic
 
 ![Live Preview illustration showing the four-square Group images button on one photo, two more photos being dragged in and all three thumbnails side by side](assets/group-en.png)
 
-[简体中文](i18n/README.zh.md) · [View in the Obsidian directory](https://community.obsidian.md/plugins/image-cluster) · [Watch the demo (GIF)](assets/0.gif)
+![Image Cluster recording showing how to drag photos into a group, resize thumbnails and move a photo back into the note](assets/0.gif)
+
+[简体中文](i18n/README.zh.md) · [View in the Obsidian directory](https://community.obsidian.md/plugins/image-cluster)
 
 ## Install
 
