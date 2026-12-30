@@ -11,6 +11,7 @@ import { createContainer } from "./container";
 import { applySettingsToContainer } from "./layout";
 import { enableDragSort } from "./drag-sort";
 import { attachImageErrorActions, attachImageWrapperActions, removeImageWrapperActions } from "./image-actions";
+import { isReadOnlyEmbed, rememberSource } from "../markdown/editor-source";
 import { getImagePathMatches } from "../markdown/image-syntax";
 
 // el -> 这个 el 上最近一次调用本处理器时创建的 container。
@@ -32,6 +33,7 @@ export function addImageLayoutMarkdownProcessor(plugin: ImgRowPlugin) {
         // 与新渲染出的 container 同时存在，导致同一次拖拽被多套监听器重复处理
         // （表现为拖入的图片被重复插入、源图片所在行也可能被错误地保留下来）。
         el.empty();
+        rememberSource(el, source);
 
         const option = parseStyleOptions(source);
         const container = createContainer(option, plugin, ctx, el);
@@ -119,7 +121,7 @@ export function addImageLayoutMarkdownProcessor(plugin: ImgRowPlugin) {
         // 这里传入一个简单的「立即持久化」回调，供后续点击「+N」蒙版时使用：
         // 当用户通过点击蒙版关闭 limit 限制时，会调用该回调把最新配置写回到代码块配置行。
         applySettingsToContainer(container, option, () => {
-            void persistOptionsToSource(option, plugin, ctx, el);
+            if (!isReadOnlyEmbed(el)) void persistOptionsToSource(option, plugin, ctx, el);
         });
 
         // 编辑模式（Live Preview）：el 在处理器回调时尚未挂入 DOM，
@@ -132,14 +134,17 @@ export function addImageLayoutMarkdownProcessor(plugin: ImgRowPlugin) {
 
             const codeBlock = el.closest('.cm-preview-code-block');
             const settingWrapper = container.querySelector<HTMLElement>('.plugin-image-setting-outer');
-            if (!codeBlock) {
+            // Callout 内的组共用一个 CM widget，设置按钮留在各自容器里。
+            const inCallout = el.closest(".cm-content .cm-callout");
+            if (isReadOnlyEmbed(el) || (!codeBlock && !inCallout)) {
                 // 阅读模式（非 Live Preview）：笔记本身不可编辑，图片组也不提供任何操作入口——
                 // 既不展示右上角的设置按钮，悬停单张图片时也不出现蒙层与「排除 / 删除」按钮。
                 settingWrapper?.remove();
                 removeImageWrapperActions(container);
                 return;
             }
-            if (settingWrapper) {
+            if (inCallout) settingWrapper?.addClass("plugin-image-embed-actions");
+            if (codeBlock && settingWrapper) {
                 // settingWrapper 会被移出 el、挂到 codeBlock 上，因此不受上面 el.empty() 的清理范围覆盖；
                 // 若同一个 codeBlock 此前已经挂过一份（例如本次是重渲染），需要先移除旧的，避免重复堆叠。
                 codeBlock.querySelectorAll('.plugin-image-setting-outer').forEach((old) => {

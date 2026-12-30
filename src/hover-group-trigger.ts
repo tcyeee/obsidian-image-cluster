@@ -1,6 +1,7 @@
 import ImgRowPlugin from "main";
 import { setIcon, setTooltip } from "obsidian";
 import { EditorView } from "@codemirror/view";
+import { locateEditorImage } from "./markdown/editor-source";
 import { buildGroupBlockForLine } from "./markdown/image-syntax";
 import { t } from "./i18n";
 
@@ -35,7 +36,7 @@ export function registerHoverGroupTrigger(plugin: ImgRowPlugin) {
         // 仅 Live Preview 正文内；顺带排除 1.13 新增的 .cm-image-reveal-tooltip（图片放大浮层），
         // 它同样渲染 .image-embed，但不在 .cm-content 里
         if (!target.closest(".cm-content")) return false;
-        if (target.closest(".plugin-image-wrapper")) return false; // 已经是图片组，跳过
+        if (target.closest(".plugin-image-wrapper, .markdown-embed")) return false; // 跳过图片组和嵌入笔记
         return true;
     };
 
@@ -58,8 +59,9 @@ export function registerHoverGroupTrigger(plugin: ImgRowPlugin) {
         const view = editorRoot ? EditorView.findFromDOM(editorRoot) : null;
         if (!view) return;
 
-        const pos = view.posAtDOM(img);
-        const line = view.state.doc.lineAt(pos);
+        const source = locateEditorImage(view, img);
+        if (!source) return;
+        const { line } = source;
         const prevLineText = line.number > 1 ? view.state.doc.line(line.number - 1).text : "";
         const wrapped = buildGroupBlockForLine(line.text, prevLineText);
         if (!wrapped) return;
@@ -73,16 +75,9 @@ export function registerHoverGroupTrigger(plugin: ImgRowPlugin) {
 
         let actionsEl = embed.querySelector<HTMLElement>(":scope > .embed-actions");
         if (!actionsEl) {
-            // 图片 embed：.embed-actions 由官方在 widget 建 DOM 时就创建，这里拿不到
-            // 说明时机太早，直接放弃本次（不记进 injected），下一次 mouseover 会再试——
-            // 如果现在自己补建一个，官方随后创建自己的容器时就会出现两个 .embed-actions。
-            //
-            // 视频 embed：官方的 CM6 widget 分支里，视频走的是纯 hookClickHandler，
-            // 从不调用 addEditButton/addActions，永远不会自己创建 .embed-actions，
-            // 必须由插件补建，否则按钮永远没地方插。class 名对了，官方通用的定位/
-            // opacity 过渡 CSS，以及本插件给 .video-embed 补的 hover 淡入 CSS
-            // （见 styles.css）都会按选择器自动生效，不需要再管定位。
-            if (!embed.hasClass("video-embed")) return;
+            // Callout 内的图片和普通视频没有原生操作栏。
+            if (!embed.hasClass("video-embed") && !embed.closest(".cm-callout")) return;
+            if (embed.closest(".cm-callout")) embed.addClass("plugin-image-callout-media");
             actionsEl = embed.createDiv({ cls: "embed-actions" });
         }
         if (injected.has(actionsEl)) return;
