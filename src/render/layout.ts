@@ -307,32 +307,27 @@ function ensureMasonryResizeObserver(
  * 这一点很关键：collectWrapperImageLines（drag-sort/持久化都依赖它）是按 DOM 顺序收集
  * markdown 行的，保持 DOM 顺序不变，才能保证瀑布流下拖拽排序、持久化仍然正确。
  *
- * 列宽直接复用当前的 S/M/L 画布尺寸（option.size），不额外引入独立的列数/列宽设置。
+ * option.size 是期望列宽。窄栏按容器可用宽度缩小，宽度恢复后仍用原设置。
  */
 export function applyMasonryLayout(
     container: HTMLDivElement,
     option: SettingOptions,
     onLimitTogglePersist?: () => void,
 ): void {
-    const columnWidth = option.size;
-    const gap = option.gap;
-
-    let retryCount = 0;
-
     const run = () => {
+        if (option.layout !== "masonry") return;
         const items = Array.from(container.querySelectorAll<HTMLElement>(":scope > .plugin-image-wrapper"));
         if (items.length === 0) {
             setCssProps(container, { "--plugin-masonry-height": "0px" });
             return;
         }
 
-        // 容器还没有正确布局（宽度为 0，例如笔记面板还在布局中）：有限次重试，
-        // 避免"首次打开页面时列数算错"的问题（与 applyLimitRows 的重试策略一致）。
-        if (container.clientWidth === 0 && retryCount < config.LIMIT_MAX_RETRY) {
-            retryCount++;
-            window.setTimeout(run, config.LIMIT_DELAY);
-            return;
-        }
+        // 隐藏面板首次显示时由 ResizeObserver 重算。clientWidth 已扣除了左侧 margin。
+        ensureMasonryResizeObserver(container, option, onLimitTogglePersist);
+        const width = container.clientWidth;
+        if (!width) return;
+        const columnWidth = Math.min(option.size, width);
+        const gap = option.gap;
 
         // 预清理：移除上一次遗留的蒙版/折叠状态，重新计算
         items.forEach((el) => {
@@ -341,12 +336,12 @@ export function applyMasonryLayout(
             if (oldMask) oldMask.remove();
         });
 
-        const columns = Math.max(1, Math.floor((container.clientWidth + gap) / (columnWidth + gap)));
+        const columns = Math.max(1, Math.floor((width + gap) / (columnWidth + gap)));
         const colHeights = new Array<number>(columns).fill(0);
 
         // 折叠阈值：沿用网格模式"N 行 = N × (图片尺寸 + 间距)"的换算公式，保证用户从
         // 网格切到瀑布流时"显示多少内容"的直觉不突变。
-        const thresholdPx = option.limit ? config.MAX_VISIBLE_ROWS * (option.size + option.gap) : Infinity;
+        const thresholdPx = option.limit ? config.MAX_VISIBLE_ROWS * (columnWidth + gap) : Infinity;
 
         let fullMaxBottom = 0;
         let visibleMaxBottom = 0;
@@ -446,8 +441,6 @@ export function applyMasonryLayout(
         setCssProps(container, {
             "--plugin-masonry-height": `${hiddenCount > 0 ? visibleMaxBottom : fullMaxBottom}px`,
         });
-
-        ensureMasonryResizeObserver(container, option, onLimitTogglePersist);
     };
 
     window.requestAnimationFrame(run);
