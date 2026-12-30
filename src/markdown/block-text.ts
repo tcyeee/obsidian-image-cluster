@@ -1,3 +1,4 @@
+import { quoteDepth, quotePrefix, unquote } from "./quotes";
 import { SettingOptions } from "../core/domain";
 
 /**
@@ -14,8 +15,9 @@ export function findConfigLine(innerLines: string[]): string | null {
 }
 
 /** 按「配置行（如果有） + 图片行」拼装代码块内部内容。 */
-export function buildInnerLines(configLine: string | null, imageLines: string[]): string[] {
-    return configLine ? [configLine, ...imageLines] : imageLines;
+export function buildInnerLines(configLine: string | null, imageLines: string[], prefix = ""): string[] {
+    const images = imageLines.map(line => prefix + line);
+    return configLine ? [configLine, ...images] : images;
 }
 
 /**
@@ -26,8 +28,8 @@ export function buildInnerLines(configLine: string | null, imageLines: string[])
  * @param currentInner - 代码块内部内容
  * @returns 构造后的代码块内部内容
  */
-export function buildInnerSourceFromOptions(option: SettingOptions, currentInner: string): string {
-    const styleLine = option.buildStyleLineConfig();
+export function buildInnerSourceFromOptions(option: SettingOptions, currentInner: string, prefix = ""): string {
+    const styleLine = prefix + option.buildStyleLineConfig();
     const endSign = ";;";
 
     // 原来没有任何配置，直接在最前面插入一行配置
@@ -62,40 +64,50 @@ export function buildShrunkGroupBlockLines(
     remainingImageLines: string[],
 ): string[] {
     if (remainingImageLines.length === 0) return [];
-    if (remainingImageLines.length === 1) return [remainingImageLines[0]];
+    const prefix = quotePrefix(lines[lineStart]);
+    if (remainingImageLines.length === 1) return [prefix + remainingImageLines[0]];
 
     const innerLines = lines.slice(lineStart + 1, lineEnd);
     const configLine = findConfigLine(innerLines);
-    const newInner = buildInnerLines(configLine, remainingImageLines);
+    const newInner = buildInnerLines(configLine, remainingImageLines, prefix);
     return [lines[lineStart], ...newInner, lines[lineEnd]];
 }
 
-/**
- * 在文件行数组中查找内部图片行（去掉配置行后）与给定快照完全一致的 imgs 代码块。
- * 用于 el/ctx 失效时的兜底定位——不依赖任何 DOM 引用，纯粹基于拖拽开始时记录的文本内容。
- */
-export function findImgsBlockBySnapshot(
-    lines: string[],
-    imageLinesSnapshot: string[],
-): { fenceStart: number; fenceEnd: number } | null {
-    for (let i = 0; i < lines.length; i++) {
-        if (lines[i].trim() !== "```imgs") continue;
-        let fenceEnd = -1;
-        for (let j = i + 1; j < lines.length; j++) {
-            if (lines[j].trim() === "```") {
-                fenceEnd = j;
-                break;
+export interface BlockRange {
+    fenceStart: number;
+    fenceEnd: number;
+}
+
+/** 在指定范围内解析围栏。其他语言的代码示例不参与图片定位，未闭合的块不能越过引用边界。 */
+export function scanBlocks(lines: string[], start = 0, end = lines.length - 1) {
+    const groups: BlockRange[] = [];
+    const prose: number[] = [];
+    let fence: { start: number; depth: number; marker: string; language: string } | undefined;
+    for (let i = start; i <= end; i++) {
+        const depth = quoteDepth(lines[i]);
+        const text = unquote(lines[i]).trim();
+        if (fence && depth < fence.depth) fence = undefined;
+        if (fence) {
+            if (depth === fence.depth && text.startsWith(fence.marker) && /^(`+|~+)$/.test(text)) {
+                if (fence.language === "imgs") groups.push({ fenceStart: fence.start, fenceEnd: i });
+                fence = undefined;
             }
+            continue;
         }
-        if (fenceEnd === -1) continue;
 
-        const innerImageLines = lines.slice(i + 1, fenceEnd).filter(l => !l.includes(";;"));
-        const matches =
-            innerImageLines.length === imageLinesSnapshot.length &&
-            innerImageLines.every((l, idx) => l === imageLinesSnapshot[idx]);
-        if (matches) return { fenceStart: i, fenceEnd };
-
-        i = fenceEnd;
+        const open = /^(`{3,}|~{3,})(.*)$/.exec(text);
+        if (open) fence = { start: i, depth, marker: open[1], language: open[2].trim() };
+        else prose.push(i);
     }
-    return null;
+    return { groups, prose };
+}
+
+/** 失去 DOM 定位时，只接受唯一匹配，避免误改另一处相同的图片组。 */
+export function findImgsBlockBySnapshot(lines: string[], imageLinesSnapshot: string[]): BlockRange | null {
+    const matches = scanBlocks(lines).groups.filter(({ fenceStart, fenceEnd }) => {
+        const inner = lines.slice(fenceStart + 1, fenceEnd)
+            .map(line => unquote(line).trim()).filter(line => line && !line.includes(";;"));
+        return inner.length === imageLinesSnapshot.length && inner.every((line, idx) => line === imageLinesSnapshot[idx]);
+    });
+    return matches.length === 1 ? matches[0] : null;
 }

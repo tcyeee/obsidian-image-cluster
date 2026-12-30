@@ -152,15 +152,12 @@ export function createContainer(option: SettingOptions, plugin: ImgRowPlugin, ct
     const safeZone = createDiv({ cls: "plugin-image-panel-safe-zone" });
     panel.appendChild(safeZone);
 
-    // 鼠标移入/移出图片容器：控制阅读模式下按钮的可见性
-    // 编辑模式下 wrapper 已迁移到 .cm-preview-code-block，由 CSS :hover 控制可见性
+    // 按钮显隐交给 CSS，鼠标移入/移出容器只控制面板的延迟关闭。
     container.addEventListener("mouseenter", () => {
-        settingBtn.classList.add("plugin-image-setting-btn-container--visible");
         // 鼠标重新移入容器，取消待关闭的计时
         cancelScheduledClose();
     });
     container.addEventListener("mouseleave", (e: MouseEvent) => {
-        settingBtn.classList.remove("plugin-image-setting-btn-container--visible");
         // 如果鼠标移入了面板（含安全区域），不关闭面板
         if (container.contains(settingWrapper) && panel.contains(e.relatedTarget as Node)) return;
         scheduleClose();

@@ -1,6 +1,7 @@
 import { MarkdownPostProcessorContext, Notice, Platform, TFile, setIcon } from "obsidian";
 import ImgRowPlugin from "main";
 import { SettingOptions } from "../core/domain";
+import { isReadOnlyEmbed } from "../markdown/editor-source";
 import { setCssProps } from "../core/dom";
 import { confirmAndDeleteImage, excludeImageBelowGroup } from "./image-actions";
 import { t } from "../i18n";
@@ -101,6 +102,7 @@ function buildMenuItems(
         });
     }
 
+    if (isReadOnlyEmbed(el)) return items;
     items.push(
         {
             icon: "circle-minus",

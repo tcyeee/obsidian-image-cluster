@@ -641,7 +641,7 @@
 
 /* ── setting 外层包装 ── */
 
-/* 阅读模式：wrapper 在 .plugin-image-container 内，绝对定位到右上角 */
+/* Callout 内：wrapper 在 .plugin-image-container 内，绝对定位到右上角 */
 .plugin-image-container .plugin-image-setting-outer {
     position: absolute;
     top: 8px;
@@ -673,19 +673,28 @@
 
 /* ── setting 按钮 ── */
 
-/* 阅读模式：默认隐藏（opacity 方式，不与 clickable-icon 的 display 冲突），
-   鼠标悬停 container 时由 JS 添加 --visible 类。
-   限定在 .plugin-image-container 内，是为了不影响编辑模式——那里按钮已被移出容器、
-   挂进 .embed-actions，显隐完全交给官方的 `.cm-embed-block:hover .embed-actions` 规则。 */
-.plugin-image-container .plugin-image-setting-btn-container {
+/* 普通代码块使用原生操作栏，Callout 内每组独立控制显隐。 */
+.plugin-image-container > .plugin-image-setting-outer {
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.1s;
 }
 
-.plugin-image-container:hover .plugin-image-setting-btn-container--visible {
+.plugin-image-container:hover > .plugin-image-setting-outer {
     opacity: 1;
     pointer-events: auto;
+}
+
+/* Callout 内的媒体是行内元素，操作栏以当前图片为定位基准。 */
+.cm-callout .plugin-image-callout-media {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+}
+
+.cm-callout .plugin-image-callout-media:not(:hover) > .embed-actions {
+    opacity: 0;
+    pointer-events: none;
 }
 
 /* ── 转图片组按钮（Live Preview，图片 embed 悬停/选中时出现） ──
