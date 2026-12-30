@@ -1,5 +1,5 @@
 import ImgRowPlugin from "main";
-import { MarkdownPostProcessorContext } from "obsidian";
+import { MarkdownPostProcessorContext, MarkdownRenderChild } from "obsidian";
 import { SettingOptions, SettingPanelDom } from "../core/domain";
 import { setCssProps } from "../core/dom";
 import { config } from "../core/config";
@@ -34,180 +34,112 @@ interface AppSettingActions {
     };
 }
 
-// el -> 该 el 上一次 createContainer 调用遗留下来的清理函数。
-// 设置面板挂在 activeDocument.body 上，脱离 el 的子树，processor.ts 的 el.empty() 清不到它；
-// 它原本只靠"下一次点击页面任意位置"时的 isConnected 检测惰性回收。如果同一个 el 被
-// Obsidian 复用、短时间内多次重渲染（每次都会调用 createContainer），没有点击介入的话，
-// 面板和它的 document 级别 click 监听器会一份份地叠加。这里在每次 createContainer 开头，
-// 主动清理同一个 el 上一次遗留的实例，保证任意时刻每个 el 最多只有一份面板存活。
-const cleanupByEl = new WeakMap<HTMLElement, () => void>();
-
-/**
- * 创建图片容器及右上角的设置面板。
- * 面板中的控件会和传入的 SettingOptions 进行绑定，并在修改时写回到 Markdown 源码。
- *
- * @param option - 配置对象
- * @param plugin - 插件实例
- * @param ctx - 上下文
- * @param el - 元素
- * @returns 图片容器
- */
-export function createContainer(option: SettingOptions, plugin: ImgRowPlugin, ctx: MarkdownPostProcessorContext, el: HTMLElement): HTMLDivElement {
-    // 清理同一个 el 上一次渲染遗留的面板/监听器，避免重渲染时越积越多
-    cleanupByEl.get(el)?.();
+/** 创建图片组和设置按钮，首次点击时才创建面板。 */
+export function createContainer(
+    option: SettingOptions,
+    plugin: ImgRowPlugin,
+    ctx: MarkdownPostProcessorContext,
+    el: HTMLElement,
+    openPanels: Map<HTMLElement, () => void>,
+): HTMLDivElement {
+    // 同一个 el 重渲染时，旧面板在 body 上，el.empty() 清不到。
+    openPanels.get(el)?.();
 
     const container = createImageContainerElement(option);
-
-    // 外层包装：统一承载 setting 按钮 + 面板，便于整体迁移到 .cm-preview-code-block
     const settingWrapper = createDiv({ cls: "plugin-image-setting-outer" });
     container.appendChild(settingWrapper);
-
     const settingBtn = createSettingButtonElement();
     settingWrapper.appendChild(settingBtn);
 
-    // 为每个容器生成独立的 radio 分组名，避免多个代码块之间互相影响
-    const sizeGroupName = `imgs-size-${Math.random().toString(36).slice(2, 8)}`;
-    const layoutGroupName = `imgs-layout-${Math.random().toString(36).slice(2, 8)}`;
-
-    // setting 面板由 setupSettingPanel 创建；
-    // 挂到 activeDocument.body 以彻底脱离 CodeMirror 渲染树，
-    // 避免祖先元素的 transform/will-change 干扰 position:fixed 定位
-    const { panel, persistIfNeeded, limitCheckbox } = setupSettingPanel(option, plugin, ctx, el, container, sizeGroupName, layoutGroupName);
-    activeDocument.body.appendChild(panel);
-    // 关联 limitCheckbox，供蒙版点击时同步 UI 状态
-    if (limitCheckbox) containerLimitCheckboxMap.set(container, limitCheckbox);
-
-    const isPanelOpen = () => panel.classList.contains("plugin-image-setting-panel--open");
-    const openPanel = () => {
-        cancelScheduledClose();
-        // 根据按钮当前的视口坐标动态定位面板。
-        // 取 settingBtn 而不是外层的 settingWrapper：阅读模式下 wrapper 是绝对定位的
-        // 容器、编辑模式下是 .embed-actions 里的 flex 子项（见 styles.css），两种形态的
-        // 盒子边界都不等于按钮本身；只有按钮的矩形才能让面板稳定贴在按钮下沿。
-        const rect = settingBtn.getBoundingClientRect();
-        setCssProps(panel, {
-            "--plugin-panel-top": `${rect.bottom + 4}px`,
-            "--plugin-panel-right": `${activeWindow.innerWidth - rect.right}px`,
-        });
-        panel.classList.add("plugin-image-setting-panel--open");
-    };
-    const closePanel = () => {
-        if (!isPanelOpen()) return;
-        persistIfNeeded();
-        panel.classList.remove("plugin-image-setting-panel--open");
-    };
-
-    // 失去焦点（鼠标移出）后延迟关闭，期间若鼠标重新移入则取消，避免一离开就消失
+    let settings: ReturnType<typeof setupSettingPanel> | undefined;
+    let listeners: AbortController | undefined;
     let closeTimer: number | null = null;
+
     const cancelScheduledClose = () => {
         if (closeTimer !== null) {
             window.clearTimeout(closeTimer);
             closeTimer = null;
         }
     };
-    const scheduleClose = () => {
+
+    // 编辑器可能暂时摘下并复用同一个图片组。只撤销本次打开的资源，保留按钮的重开能力。
+    const detachPanel = () => {
+        if (!listeners) return;
         cancelScheduledClose();
-        closeTimer = window.setTimeout(() => {
-            closeTimer = null;
-            closePanel();
-        }, config.PANEL_CLOSE_DELAY);
+        listeners.abort();
+        listeners = undefined;
+        settings?.panel.remove();
+        openPanels.delete(el);
     };
 
-    // setting按钮点击显示/隐藏面板
-    settingBtn.onclick = (e) => {
-        e.stopPropagation();
-        if (isPanelOpen()) { closePanel(); } else { openPanel(); }
+    const closePanel = () => {
+        detachPanel();
+        settings?.persistIfNeeded();
     };
 
-    // 点击 wrapper 或 panel 之外时自动关闭（panel 已移至 body，需单独判断）
-    // 使用 AbortController 以便在容器销毁时移除监听器，避免泄漏
-    const clickAbortCtrl = new AbortController();
-    const destroy = () => {
-        cancelScheduledClose();
-        panel.remove();
-        clickAbortCtrl.abort();
-        cleanupByEl.delete(el);
-    };
-    cleanupByEl.set(el, destroy);
+    const openPanel = () => {
+        settings ??= setupSettingPanel(option, plugin, ctx, el, container, closePanel);
+        const { panel } = settings;
+        // 挂到按钮所在窗口的 body，避开 CodeMirror 祖先元素的定位和裁剪。
+        const doc = settingBtn.ownerDocument;
+        const rect = settingBtn.getBoundingClientRect();
+        setCssProps(panel, {
+            "--plugin-panel-top": `${rect.bottom + 4}px`,
+            "--plugin-panel-right": `${settingBtn.win.innerWidth - rect.right}px`,
+        });
+        doc.body.appendChild(panel);
+        openPanels.set(el, detachPanel);
 
-    activeDocument.addEventListener("click", (e: MouseEvent) => {
-        // 容器已从 DOM 中移除时，顺带清理 panel 和监听器
-        if (!container.isConnected) {
-            destroy();
-            return;
-        }
-        // targetNode 是 Obsidian 对 UIEvent 的跨窗口安全扩展，替代 instanceof Node 判断
-        const target = e.targetNode;
-        if (!target) return;
-        if (!settingWrapper.contains(target) && !panel.contains(target)) {
-            // 点击面板外属于显式关闭，立即生效
+        listeners = new AbortController();
+        const { signal } = listeners;
+        // 捕获阶段也能收到其他图片组按钮上阻止了冒泡的点击。
+        doc.addEventListener("click", (e) => {
+            const target = e.targetNode;
+            if (target && !settingWrapper.contains(target) && !panel.contains(target)) closePanel();
+        }, { capture: true, signal });
+
+        // Live Preview 会把按钮移到容器外的原生操作栏，三个区域之间移动都不应关闭面板。
+        const regions = [container, settingWrapper, panel];
+        const scheduleClose = (e: MouseEvent) => {
+            if (regions.some(region => region.contains(e.relatedTarget as Node | null))) return;
             cancelScheduledClose();
-            closePanel();
+            closeTimer = window.setTimeout(closePanel, config.PANEL_CLOSE_DELAY);
+        };
+        for (const region of regions) {
+            region.addEventListener("mouseenter", cancelScheduledClose, { signal });
+            region.addEventListener("mouseleave", scheduleClose, { signal });
         }
-    }, { signal: clickAbortCtrl.signal });
-    // 插件卸载时清理挂在 document.body 上的浮动面板和事件监听器
-    plugin.register(destroy);
+    };
 
-    // 安全区域：面板顶部透明块，覆盖按钮与面板之间的间隙，防止鼠标经过间隙时面板提前消失
-    const safeZone = createDiv({ cls: "plugin-image-panel-safe-zone" });
-    panel.appendChild(safeZone);
-
-    // 按钮显隐交给 CSS，鼠标移入/移出容器只控制面板的延迟关闭。
-    container.addEventListener("mouseenter", () => {
-        // 鼠标重新移入容器，取消待关闭的计时
-        cancelScheduledClose();
-    });
-    container.addEventListener("mouseleave", (e: MouseEvent) => {
-        // 如果鼠标移入了面板（含安全区域），不关闭面板
-        if (container.contains(settingWrapper) && panel.contains(e.relatedTarget as Node)) return;
-        scheduleClose();
+    // 避免 CodeMirror 在 click 之前重新定位光标、替换当前代码块。
+    settingBtn.addEventListener("mousedown", e => e.stopPropagation());
+    settingBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (listeners) closePanel();
+        else openPanel();
     });
 
-    // 鼠标移入面板时取消待关闭的计时
-    panel.addEventListener("mouseenter", () => {
-        cancelScheduledClose();
-    });
-    // 鼠标离开面板（含安全区域）时延迟关闭
-    panel.addEventListener("mouseleave", (e: MouseEvent) => {
-        // 如果鼠标回到了容器（按钮区域），由容器的 mouseleave 逻辑决定是否关闭
-        if (container.contains(e.relatedTarget as Node)) return;
-        scheduleClose();
-    });
-
+    const child = new MarkdownRenderChild(container);
+    child.register(detachPanel);
+    ctx.addChild(child);
     return container;
 }
 
-/**
- * 创建并初始化 setting 面板，包括：
- * - DOM 结构（尺寸单选 + 边框/阴影勾选）
- * - 根据当前配置设置初始勾选状态
- * - 绑定变更事件并在需要时触发持久化
- *
- * @param option - 配置对象
- * @param plugin - 插件实例
- * @param ctx - 上下文
- * @param el - 元素
- * @param container - 图片容器
- * @param sizeGroupName - 尺寸单选组名
- * @param layoutGroupName - 布局模式单选组名
- * @returns 设置面板
- *   { panel: HTMLDivElement; persistIfNeeded: () => void; limitCheckbox: HTMLInputElement | null }
- *     panel: 设置面板
- *     persistIfNeeded: 持久化函数 （在需要时将更改写回到对应 Markdown 文件）
- *     limitCheckbox: limit 复选框元素（供外部同步 UI 状态）
- */
+/** 初始化设置控件并绑定变更事件。关闭后复用同一份 DOM，只有打开时才挂到 body。 */
 function setupSettingPanel(
     option: SettingOptions,
     plugin: ImgRowPlugin,
     ctx: MarkdownPostProcessorContext,
     el: HTMLElement,
     container: HTMLDivElement,
-    sizeGroupName: string,
-    layoutGroupName: string,
-): { panel: HTMLDivElement; persistIfNeeded: () => void; limitCheckbox: HTMLInputElement | null } {
+    closePanel: () => void,
+) {
+    const sizeGroupName = `imgs-size-${Math.random().toString(36).slice(2, 8)}`;
+    const layoutGroupName = `imgs-layout-${Math.random().toString(36).slice(2, 8)}`;
     const { panel, radiusCheckbox, borderCheckbox, shadowCheckbox, hiddenCheckbox, limitCheckbox, paddingLeftCheckbox, sizeRadios, layoutRadios, pluginSettingsBtn }: SettingPanelDom = createSettingPanelDom(sizeGroupName, layoutGroupName);
-
-    // 注意：panel 的 DOM 挂载由调用方（createContainer）负责
+    if (limitCheckbox) containerLimitCheckboxMap.set(container, limitCheckbox);
+    panel.classList.add("plugin-image-setting-panel--open");
+    panel.appendChild(createDiv({ cls: "plugin-image-panel-safe-zone" }));
 
     // 根据当前的配置初始化面板勾选状态
     if (radiusCheckbox) radiusCheckbox.checked = option.radius > 0;
@@ -325,12 +257,11 @@ function setupSettingPanel(
     // 面板底部「跳转到插件设置」：写回任何待持久化的更改后，打开设置窗口并定位到本插件的 Tab
     pluginSettingsBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        persistIfNeeded();
-        panel.classList.remove("plugin-image-setting-panel--open");
+        closePanel();
         const app = plugin.app as unknown as typeof plugin.app & AppSettingActions;
         app.setting.open();
         app.setting.openTabById(plugin.manifest.id);
     });
 
-    return { panel, persistIfNeeded, limitCheckbox };
+    return { panel, persistIfNeeded };
 }
