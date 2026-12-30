@@ -11,15 +11,32 @@ import { t } from "../i18n";
 // 传入的（可能已被移除的）元素收到。
 const generatingThumbnails = new Map<string, Set<HTMLImageElement>>();
 
-// 已知存在于磁盘上的缩略图缓存文件路径集合（模块级内存索引）。
+// 按基础缓存路径索引同一原图、同一布局的所有分辨率。
 // adapter.exists 是异步的，而 markdown 代码块处理器是同步回调——为了在缩略图已缓存时
 // 仍能同步拿到它的 resource 路径（避免先用原图撑一帧、再闪切成缩略图的闪屏），
 // 启动时扫描缓存目录建一次索引（见 seedThumbnailCacheIndex），之后在生成/删除缓存时增量维护。
-const knownThumbnailFiles = new Set<string>();
+const knownThumbnailFiles = new Map<string, Set<string>>();
+
+function indexThumbnail(path: string): void {
+  const base = baseThumbnailPath(path);
+  let paths = knownThumbnailFiles.get(base);
+  if (!paths) {
+    paths = new Set();
+    knownThumbnailFiles.set(base, paths);
+  }
+  paths.add(path);
+}
+
+function forgetThumbnail(path: string): void {
+  const base = baseThumbnailPath(path);
+  const paths = knownThumbnailFiles.get(base);
+  paths?.delete(path);
+  if (paths?.size === 0) knownThumbnailFiles.delete(base);
+}
 
 /** 同步判断某个缩略图缓存文件是否已经存在于磁盘上（供渲染处理器在同步回调里使用）。 */
 export function isThumbnailCached(thumbPath: string): boolean {
-    return knownThumbnailFiles.has(thumbPath);
+    return knownThumbnailFiles.get(baseThumbnailPath(thumbPath))?.has(thumbPath) ?? false;
 }
 
 /** 缩略图缓存文件的 resource 路径（app:// 形式），直接用 adapter 计算、不依赖 Vault 索引。 */
@@ -36,7 +53,7 @@ export async function seedThumbnailCacheIndex(plugin: ImgRowPlugin): Promise<voi
     try {
         if (!(await plugin.app.vault.adapter.exists(cacheDir))) return;
         const { files } = await plugin.app.vault.adapter.list(cacheDir);
-        for (const filePath of files) knownThumbnailFiles.add(filePath);
+        for (const filePath of files) indexThumbnail(filePath);
     } catch (error: unknown) {
         console.error("Failed to index thumbnail cache", error);
     }
@@ -56,31 +73,28 @@ export type ThumbnailMode = "grid" | "masonry";
 
 const THUMBNAIL_MODES: readonly ThumbnailMode[] = ["grid", "masonry"];
 
-/**
- * 缩略图实际生成的边长（正方形）：以 THUMBNAIL_SIZE（覆盖最大的 LARGE 展示尺寸）为基准，
- * 乘以当前屏幕的 devicePixelRatio（封顶 2x，避免 3x 高密度屏把缓存文件撑得过大）。
- * 三档展示尺寸 S/M/L 共用同一份缓存文件，只在 CSS 里缩小显示，因此只要这一份按最大
- * 尺寸 × DPR 生成，S/M/L 在 Retina 屏下都能保持清晰。
- */
-function getThumbnailTargetSide(): number {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  return Math.max(50, Math.round(config.THUMBNAIL_SIZE * dpr));
+interface ThumbnailSpec {
+  path: string;
+  targetSide: number;
+  mode: ThumbnailMode;
 }
 
 /**
- * 缩略图缓存路径：runtimeDefaults.thumbnailPath（用户可在设置里自定义） + md5(file.path + 目标分辨率[ + 模式])。
- * 把分辨率一起写入哈希输入，这样当 devicePixelRatio 变化（例如换到 Retina 屏）导致
- * 目标分辨率变化时，会自动指向一个新的缓存文件而不是复用旧的低清晰度缩略图。
- *
- * mode 默认 "grid"，且哈希输入刻意不带任何后缀——与引入瀑布流之前完全一致，
- * 保证已有用户的网格模式缓存不会因为这次改动而全部失效重新生成。masonry 模式的
- * 产出（保留长宽比、不裁剪）与 grid 完全不同，必须落在不同的缓存文件，因此额外
- * 加一个 "@masonry" 后缀，与 grid 的路径彻底分开、互不覆盖。
+ * S/M/L 沿用原来的缓存名。更大的自定义尺寸在同一文件名后追加 @实际像素宽度，
+ * 清理时无需枚举所有可能的 size。一次确定路径和画布宽度，避免异步加载期间 DPR 变化。
  */
-export function getThumbPath(filePath: string, mode: ThumbnailMode = "grid"): string {
-  const targetSide = getThumbnailTargetSide();
-  const hashInput = mode === "masonry" ? `${filePath}@${targetSide}@masonry` : `${filePath}@${targetSide}`;
-  return normalizePath(`${runtimeDefaults.thumbnailPath}${md5(hashInput)}`);
+export function getThumbnailSpec(filePath: string, mode: ThumbnailMode, size = config.THUMBNAIL_SIZE): ThumbnailSpec {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const baseSide = Math.max(50, Math.round(config.THUMBNAIL_SIZE * dpr));
+  const targetSide = Math.max(baseSide, Math.round(size * dpr));
+  const hashInput = mode === "masonry" ? `${filePath}@${baseSide}@masonry` : `${filePath}@${baseSide}`;
+  const suffix = targetSide > baseSide ? `@${targetSide}` : "";
+  const path = normalizePath(`${runtimeDefaults.thumbnailPath}${md5(hashInput)}${suffix}`);
+  return { path, targetSide, mode };
+}
+
+function baseThumbnailPath(path: string): string {
+  return path.replace(/@\d+$/, "");
 }
 
 /**
@@ -171,7 +185,8 @@ function getFrameSize(media: ThumbnailFrameSource): { width: number; height: num
  * 3. 通过 adapter 直接写入缓存目录（绕开 Vault 索引）
  * 4. 生成完成后，刷新所有等待这次生成的 img 元素的 src
  */
-export async function ensureThumbnailForFile(plugin: ImgRowPlugin, file: TFile, thumbPath: string, imgEl: HTMLImageElement, mode: ThumbnailMode = "grid"): Promise<void> {
+export async function ensureThumbnailForFile(plugin: ImgRowPlugin, file: TFile, spec: ThumbnailSpec, imgEl: HTMLImageElement): Promise<void> {
+  const { path: thumbPath, targetSide, mode } = spec;
   // 同一缩略图已经有生成任务在进行：把这个 img 元素也加入等待列表，然后直接返回，
   // 不重复触发生成，也不会遗漏这次调用的 img 更新。
   const pending = generatingThumbnails.get(thumbPath);
@@ -195,7 +210,7 @@ export async function ensureThumbnailForFile(plugin: ImgRowPlugin, file: TFile, 
   try {
     // 再次检查，避免并发情况下重复生成；命中缓存则直接换用缩略图，并把路径记入内存索引。
     if (await adapter.exists(thumbPath)) {
-      knownThumbnailFiles.add(thumbPath);
+      indexThumbnail(thumbPath);
       updateAll(adapter.getResourcePath(thumbPath));
       return;
     }
@@ -207,7 +222,7 @@ export async function ensureThumbnailForFile(plugin: ImgRowPlugin, file: TFile, 
     if (legacyThumbPath !== thumbPath && (await adapter.exists(legacyThumbPath))) {
       try {
         await adapter.remove(legacyThumbPath);
-        knownThumbnailFiles.delete(legacyThumbPath);
+        forgetThumbnail(legacyThumbPath);
       } catch (error: unknown) {
         console.error("Failed to clean up legacy thumbnail cache", file.path, error);
       }
@@ -230,8 +245,7 @@ export async function ensureThumbnailForFile(plugin: ImgRowPlugin, file: TFile, 
     }
 
     // grid 模式：目标缩略图为正方形，以较短边为边长进行居中裁剪，然后缩放到 targetSide。
-    // masonry 模式：不裁剪，只按长边基准（targetSide 对应列宽）等比缩放，保留原始长宽比。
-    const targetSide = getThumbnailTargetSide();
+    // masonry 模式：不裁剪，按目标列宽等比缩放，保留原始长宽比。
     const { width, height } = getFrameSize(loadedMedia);
     if (!width || !height) return;
 
@@ -292,7 +306,7 @@ export async function ensureThumbnailForFile(plugin: ImgRowPlugin, file: TFile, 
     await adapter.writeBinary(thumbPath, arrayBuffer);
 
     // 写入完成后，刷新所有等待这次生成的 img 元素的 src，并把路径记入内存索引。
-    knownThumbnailFiles.add(thumbPath);
+    indexThumbnail(thumbPath);
     updateAll(adapter.getResourcePath(thumbPath));
   } catch (error: unknown) {
     console.error("Failed to generate thumbnail for", file.path, error);
@@ -302,61 +316,36 @@ export async function ensureThumbnailForFile(plugin: ImgRowPlugin, file: TFile, 
   }
 }
 
-/**
- * 让缓存缩略图跟随原图的生命周期一起变化。
- *
- * 缩略图以 getThumbPath(file.path) 命名，天然和原图路径绑定。用户通过本插件自带的「删除」按钮
- * 删除图片时，image-actions.ts 会显式先删缓存再删原图；但如果用户是通过 Obsidian 原生
- * 方式（文件管理器重命名/移动/删除）操作原图，这两个动作都不会经过插件的删除逻辑——
- * 重命名后旧路径算出的缓存文件不再被任何原图对应，永久变成孤儿，且无从复用（新路径会
- * 生成新的缓存）；直接删除原图后同理，旧缓存不会被清理。
- * 这里监听 vault 的 rename/delete 事件，让缓存跟着原图删除。
- */
-export function registerThumbnailCacheLifecycle(plugin: ImgRowPlugin): void {
+/** 移除该原图两种布局的所有已索引尺寸，同时更新内存索引。 */
+export async function removeThumbnailsForFile(plugin: ImgRowPlugin, filePath: string): Promise<void> {
   const adapter = plugin.app.vault.adapter;
+  for (const mode of THUMBNAIL_MODES) {
+    const base = getThumbnailSpec(filePath, mode).path;
+    const paths = new Set([base, ...(knownThumbnailFiles.get(base) ?? [])]);
+    for (const path of paths) {
+      try {
+        if (await adapter.exists(path)) await adapter.remove(path);
+        forgetThumbnail(path);
+      } catch (error: unknown) {
+        console.error("Failed to delete thumbnail cache", path, error);
+      }
+    }
+  }
+}
+
+/** 通过 Obsidian 原生操作移动、重命名或删除原图时，也清理旧路径的缩略图。 */
+export function registerThumbnailCacheLifecycle(plugin: ImgRowPlugin): void {
   plugin.registerEvent(
     plugin.app.vault.on("rename", (file, oldPath) => {
-      // 缓存目录自身文件的 rename/delete 不需要（也不应该）触发这里的逻辑。
-      if (!(file instanceof TFile) || file.path.startsWith(runtimeDefaults.thumbnailPath) || oldPath.startsWith(runtimeDefaults.thumbnailPath)) {
-        return;
-      }
-      void (async () => {
-        // 原图重命名后，旧路径算出的缓存文件名不再对应该原图，新路径会算出新的文件名。
-        // 缓存文件名是 md5(原图路径)，单向不可逆，无法从旧缓存反推出新缓存去"改名"；
-        // 直接删掉旧缓存（两种模式各自独立），下次渲染按新路径重新生成即可——代价只是一次
-        // 重新生成，比"复制再改名"简单可靠得多。
-        for (const mode of THUMBNAIL_MODES) {
-          const oldThumbPath = getThumbPath(oldPath, mode);
-          try {
-            if (await adapter.exists(oldThumbPath)) {
-              await adapter.remove(oldThumbPath);
-              knownThumbnailFiles.delete(oldThumbPath);
-            }
-          } catch (error: unknown) {
-            console.error("Failed to remove thumbnail cache after rename", oldPath, "->", file.path, mode, error);
-          }
-        }
-      })();
+      if (!(file instanceof TFile) || file.path.startsWith(runtimeDefaults.thumbnailPath) || oldPath.startsWith(runtimeDefaults.thumbnailPath)) return;
+      void removeThumbnailsForFile(plugin, oldPath);
     }),
   );
 
   plugin.registerEvent(
     plugin.app.vault.on("delete", (file) => {
       if (!(file instanceof TFile) || file.path.startsWith(runtimeDefaults.thumbnailPath)) return;
-      void (async () => {
-        for (const mode of THUMBNAIL_MODES) {
-          const thumbPath = getThumbPath(file.path, mode);
-          // 通过插件自带删除按钮删除时，缓存已经被 image-actions.ts 提前删掉，这里查不到，直接跳过。
-          try {
-            if (await adapter.exists(thumbPath)) {
-              await adapter.remove(thumbPath);
-              knownThumbnailFiles.delete(thumbPath);
-            }
-          } catch (error: unknown) {
-            console.error("Failed to clean up thumbnail cache after delete", file.path, mode, error);
-          }
-        }
-      })();
+      void removeThumbnailsForFile(plugin, file.path);
     }),
   );
 }
@@ -392,20 +381,19 @@ export async function pruneOrphanedThumbnailCache(plugin: ImgRowPlugin): Promise
     const ext = file.extension.toLowerCase();
     if (!IMAGE_EXTENSIONS.has(ext) && !VIDEO_EXTENSIONS.has(ext)) continue;
     if (file.path.startsWith(runtimeDefaults.thumbnailPath)) continue;
-    // 两种模式的缓存路径都算作有效，即便笔记里当前只用到其中一种——
-    // 不扫描 markdown 反推"实际用了哪种模式"，宁可保守保留，也不误删另一模式仍然有效的缓存。
+    // 只需记录两种布局的基础路径。比对时去掉分辨率后缀，保留所有自定义尺寸。
     for (const mode of THUMBNAIL_MODES) {
-      validThumbPaths.add(getThumbPath(file.path, mode));
+      validThumbPaths.add(getThumbnailSpec(file.path, mode).path);
     }
   }
 
   let removed = 0;
   const { files } = await adapter.list(cacheDir);
   for (const childPath of files) {
-    if (validThumbPaths.has(childPath)) continue;
+    if (validThumbPaths.has(baseThumbnailPath(childPath))) continue;
     try {
       await adapter.remove(childPath);
-      knownThumbnailFiles.delete(childPath);
+      forgetThumbnail(childPath);
       removed++;
     } catch (error: unknown) {
       console.error("Failed to prune orphaned thumbnail cache", childPath, error);

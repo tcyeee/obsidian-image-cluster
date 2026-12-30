@@ -1,14 +1,12 @@
 import ImgRowPlugin from "main";
 import { MarkdownPostProcessorContext, TFile, setIcon } from "obsidian";
 import { SettingOptions } from "../core/domain";
-import { getThumbPath, ThumbnailMode } from "../thumbnail/thumbnail";
+import { removeThumbnailsForFile } from "../thumbnail/thumbnail";
 import { persistExcludeImageToSource, persistRemoveImageFromSource } from "../markdown/persistence";
 import { ConfirmDeleteImageModal } from "./confirm-delete-modal";
 import { collectWrapperImageLines } from "./elements";
 import { applyMasonryLayout } from "./layout";
 import { t } from "../i18n";
-
-const THUMBNAIL_MODES: readonly ThumbnailMode[] = ["grid", "masonry"];
 
 /**
  * 统计 vault 中所有指向 file 的链接/嵌入总数（含当前这一处引用）。
@@ -64,18 +62,7 @@ function removeImageFromGroup(
  * 哪种模式，另一种模式的缓存留着也只会变成孤儿，不如借这次操作顺手一并清掉。
  */
 async function deleteImageFile(plugin: ImgRowPlugin, file: TFile): Promise<void> {
-    for (const mode of THUMBNAIL_MODES) {
-        const thumbPath = getThumbPath(file.path, mode);
-        // 缓存现在直接由 adapter 写入、绕开 Vault 索引，因此删除也走 adapter.remove（永久删除，
-        // 不进回收站——缩略图是可再生的缓存，无需保留在回收站里）。
-        try {
-            if (await plugin.app.vault.adapter.exists(thumbPath)) {
-                await plugin.app.vault.adapter.remove(thumbPath);
-            }
-        } catch (error: unknown) {
-            console.error("Failed to delete thumbnail cache", thumbPath, error);
-        }
-    }
+    await removeThumbnailsForFile(plugin, file.path);
     await plugin.app.fileManager.trashFile(file);
 }
 

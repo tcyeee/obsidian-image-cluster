@@ -39,7 +39,7 @@ The sliders menu saves your choices on the first line inside the block. To edit 
 | Option | Effect | Default | Values |
 | --- | --- | --- | --- |
 | `layout` | Thumbnail layout | `grid` | `grid`, `masonry` |
-| `size` | Thumbnail width | `150` | 50–500 px |
+| `size` | Thumbnail width. Masonry shrinks images to fit narrow panes. | `150` | 50–500 px |
 | `gap` | Space between thumbnails | `8` | 0–50 px |
 | `radius` | Corner radius | `10` | 0–50 px |
 | `shadow` | Add a shadow | `false` | `true`, `false` |

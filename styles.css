@@ -307,8 +307,14 @@
      同一份 padding-top，保证两种布局模式顶部间距一致。 */
   left: var(--plugin-masonry-left, 0px);
   top: calc(var(--plugin-masonry-top, 0px) + var(--plugin-container-pad-y, 8px));
+  box-sizing: border-box;
   width: var(--plugin-image-size, 220px);
+  max-width: 100%;
   height: var(--plugin-image-height, var(--plugin-image-size, 220px));
+}
+.plugin-image-container[data-layout="masonry"] .plugin-image-error {
+  width: 100%;
+  height: 100%;
 }
 /* 瀑布流的缩略图本身就是等比缩放、未裁剪的产出，用 contain 保证即便存在四舍五入级别
    的比例误差，也绝不会出现裁边（宁可留极小的透明缝隙，也不裁内容）。 */

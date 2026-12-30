@@ -105,7 +105,7 @@ export const runtimeDefaults = {
  * 这里只做与平台无关的字符串层面清理（反斜杠转正斜杠、折叠重复斜杠、去掉首尾斜杠）；
  * 不依赖 obsidian 包的 normalizePath —— config.ts 会被单元测试直接 import（不经过打包），
  * 而 "obsidian" 在测试环境里是没有真实运行时导出的纯类型声明包，引入会导致测试直接报错。
- * 完整的、真正落到磁盘路径上的归一化交给 getThumbPath（thumbnail.ts）里那次
+ * 完整的、真正落到磁盘路径上的归一化交给 getThumbnailSpec（thumbnail.ts）里那次
  * obsidian 的 normalizePath 调用去做最终兜底。
  */
 export function normalizeCacheFolderPath(rawPath: string): string {
