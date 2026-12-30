@@ -26,6 +26,10 @@ const latestContainerByEl = new WeakMap<HTMLElement, HTMLDivElement>();
  * 当解析到imgs代码块时，会自动创建一个图片容器，并应用对应的配置。
  */
 export function addImageLayoutMarkdownProcessor(plugin: ImgRowPlugin) {
+    // 插件卸载时只需清理仍挂在 body 上的面板，避免每次渲染都让插件持有整个图片组。
+    const openPanels = new Map<HTMLElement, () => void>();
+    plugin.register(() => openPanels.forEach(detach => detach()));
+
     plugin.registerMarkdownCodeBlockProcessor("imgs", (source, el, ctx) => {
         // Live Preview 下同一个代码块的 el 可能被 Obsidian 复用、多次调用本回调
         // （例如本插件自身通过 vault.modify 改写源码触发的重渲染）。
@@ -36,7 +40,7 @@ export function addImageLayoutMarkdownProcessor(plugin: ImgRowPlugin) {
         rememberSource(el, source);
 
         const option = parseStyleOptions(source);
-        const container = createContainer(option, plugin, ctx, el);
+        const container = createContainer(option, plugin, ctx, el, openPanels);
         latestContainerByEl.set(el, container);
 
         const lines = source.split("\n");
