@@ -1,7 +1,7 @@
 import ImgRowPlugin from "main";
 import { MarkdownView } from "obsidian";
 import { EditorView } from "@codemirror/view";
-import { getImageMatches } from "./markdown/image-syntax";
+import { locateEditorImage } from "./markdown/editor-source";
 import { STANDALONE_IMAGE_DRAG_MIME, setCurrentDrag } from "./drag-state";
 
 /** 根据 DOM 节点找到承载它的 Markdown 文件路径，用于校验拖拽源和落点必须同一个文件 */
@@ -27,7 +27,7 @@ export function registerImageDragSource(plugin: ImgRowPlugin) {
     const isEligibleImage = (target: Node | null): target is HTMLImageElement | HTMLVideoElement => {
         if (!target || (!target.instanceOf(HTMLImageElement) && !target.instanceOf(HTMLVideoElement))) return false;
         if (!target.closest(".cm-content")) return false; // 仅 Live Preview
-        if (target.closest(".plugin-image-wrapper")) return false; // 已经是图片组，跳过
+        if (target.closest(".plugin-image-wrapper, .markdown-embed")) return false; // 跳过图片组和嵌入笔记
         return true;
     };
 
@@ -51,21 +51,11 @@ export function registerImageDragSource(plugin: ImgRowPlugin) {
         const view = editorRoot ? EditorView.findFromDOM(editorRoot) : null;
         if (!view) return;
 
-        const pos = view.posAtDOM(img);
-        const line = view.state.doc.lineAt(pos);
-        const matches = getImageMatches(line.text);
-        if (matches.length === 0) {
+        const source = locateEditorImage(view, img);
+        if (!source) {
             e.preventDefault();
             return;
         }
-
-        // Live Preview 用 widget 替换了图片语法对应的源码区间，posAtDOM 返回的正是该区间的
-        // 起点；用「落在 [start, end) 内」定位这是当前行第几张图片，同一行写了多张图片时
-        // 也能精确区分具体拖的是哪一张——而不是像过去那样，只要同行有其他内容/图片就整体
-        // 禁止拖拽。
-        const offsetInLine = pos - line.from;
-        let matchIndex = matches.findIndex(m => offsetInLine >= m.start && offsetInLine < m.end);
-        if (matchIndex === -1) matchIndex = matches.length - 1;
 
         const sourcePath = getFilePathForNode(plugin, img);
         if (!sourcePath) {
@@ -75,9 +65,9 @@ export function registerImageDragSource(plugin: ImgRowPlugin) {
 
         setCurrentDrag({
             sourcePath,
-            lineIndex: line.number - 1,
-            matchIndex,
-            markdown: matches[matchIndex].text,
+            lineIndex: source.line.number - 1,
+            matchIndex: source.matchIndex,
+            markdown: source.markdown,
         });
         e.dataTransfer?.setData(STANDALONE_IMAGE_DRAG_MIME, "1");
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";

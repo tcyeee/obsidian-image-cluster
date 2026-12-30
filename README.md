@@ -22,6 +22,8 @@ For a manual install, download `main.js`, `manifest.json` and `styles.css` from 
 
 Dragging into a group works within the **same note**. Save web images to your vault first. If the photo won’t drop, check **Settings → Image Cluster → Drag images in/out of groups**.
 
+You can also group images inside a callout, including nested callouts. Move the cursor outside the callout to see the controls. **Remove from group** keeps the image inside the same callout.
+
 ## Change the layout or undo a group
 
 - **Keep the full frame.** In the group’s sliders menu, switch from **Grid** (square thumbnails) to **Masonry** (original proportions). In the full-size preview, use **←** and **→** to browse and **Esc** to close.

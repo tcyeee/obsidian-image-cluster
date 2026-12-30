@@ -1,3 +1,4 @@
+import { quoteDepth, quotePrefix, unquote } from "./quotes";
 import { config } from "../core/config";
 
 /**
@@ -65,8 +66,11 @@ export function wrapImageLineAsGroup(line: string, paddingLeft = 0): string {
  */
 export function buildGroupBlockForLine(lineText: string, prevLineText: string): string | null {
   if (!hasMarkdownImage(lineText)) return null;
-  const paddingLeft = isListLine(prevLineText) ? config.LIST_INDENT_PX : 0;
-  return wrapImageLineAsGroup(lineText, paddingLeft);
+  const prefix = quotePrefix(lineText);
+  const followsList = quoteDepth(prevLineText) === quoteDepth(lineText) && isListLine(unquote(prevLineText));
+  const block = wrapImageLineAsGroup(unquote(lineText), followsList ? config.LIST_INDENT_PX : 0);
+  // replaceRange 保留原行的换行符，不能额外插入一个未引用的空行打断 callout。
+  return prefix ? block.trimEnd().split("\n").map(line => prefix + line).join("\n") : block;
 }
 
 /**
@@ -172,7 +176,8 @@ export function removeImageFromLine(line: string, matchIndex: number): { text: s
   const target = matches[matchIndex];
   if (!target) return { text: line, empty: false };
 
-  const removed = (line.slice(0, target.start) + line.slice(target.end)).replace(/[ \t]+/g, " ").trim();
+  const prefix = quotePrefix(line);
+  const removed = (line.slice(prefix.length, target.start) + line.slice(target.end)).replace(/[ \t]+/g, " ").trim();
   const withoutListMarker = removed.replace(/^\s*([-*+]|\d+\.)\s*/, "").trim();
-  return { text: removed, empty: withoutListMarker.length === 0 };
+  return { text: prefix + removed, empty: withoutListMarker.length === 0 };
 }

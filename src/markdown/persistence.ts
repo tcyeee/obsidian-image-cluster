@@ -3,9 +3,12 @@ import { MarkdownPostProcessorContext, Notice, TFile } from "obsidian";
 import { t } from "../i18n";
 import { EditorView } from "@codemirror/view";
 import { SettingOptions } from "../core/domain";
-import { GroupDragPayload } from "../drag-state";
-import { removeImageFromLine } from "./image-syntax";
+import { GroupDragPayload, StandaloneDragPayload } from "../drag-state";
+import { isReadOnlyEmbed, locateCalloutGroup } from "./editor-source";
+import { quotePrefix } from "./quotes";
+import { getImageMatches, removeImageFromLine } from "./image-syntax";
 import {
+    BlockRange,
     buildInnerLines,
     buildInnerSourceFromOptions,
     buildShrunkGroupBlockLines,
@@ -130,18 +133,30 @@ async function loadBlockContext(
     plugin: ImgRowPlugin,
     ctx: MarkdownPostProcessorContext,
     el: HTMLElement,
+    dragSnapshot?: string[],
 ): Promise<BlockContext | null> {
-    const section = ctx.getSectionInfo(el);
-    if (!section) return null;
-
+    if (el.isConnected && isReadOnlyEmbed(el)) return null;
     const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
     if (!(file instanceof TFile)) return null;
 
     const content = await readCurrentContent(plugin, file, el);
     const lines = content.split("\n");
 
-    const { lineStart: fenceStart, lineEnd: fenceEnd } = section;
-    if (fenceStart < 0 || fenceEnd >= lines.length || fenceStart > fenceEnd) return null;
+    const callout = el.closest<HTMLElement>(".cm-callout");
+    let located: BlockRange | null | undefined;
+    if (callout && el.isConnected) {
+        // getSectionInfo 在 callout 内可能为空，也可能覆盖整段引用。
+        const view = EditorView.findFromDOM(callout);
+        if (!view || view.state.doc.toString() !== content) return null;
+        located = locateCalloutGroup(view, callout, el, lines);
+    } else {
+        const section = el.isConnected ? ctx.getSectionInfo(el) : null;
+        if (section) located = { fenceStart: section.lineStart, fenceEnd: section.lineEnd };
+        else if (dragSnapshot) located = findImgsBlockBySnapshot(lines, dragSnapshot);
+    }
+    if (!located) return null;
+    const { fenceStart, fenceEnd } = located;
+    if (fenceStart < 0 || fenceEnd >= lines.length || fenceStart >= fenceEnd) return null;
 
     return { file, content, lines, fenceStart, fenceEnd };
 }
@@ -176,7 +191,7 @@ export async function persistOptionsToSource(option: SettingOptions, plugin: Img
         const innerStart = fenceStart + 1;
         const innerEnd = fenceEnd;
         const currentInner = lines.slice(innerStart, innerEnd).join("\n");
-        const newInner = buildInnerSourceFromOptions(option, currentInner);
+        const newInner = buildInnerSourceFromOptions(option, currentInner, quotePrefix(lines[fenceStart]));
         if (newInner === currentInner) return;
 
         // buildInnerSourceFromOptions 可能会在末尾带一个换行，这里统一拆成行数组
@@ -221,7 +236,7 @@ export async function persistReorderToSource(
 
         if (imageLines.length === 0) return;
 
-        const newInner = buildInnerLines(configLine, imageLines);
+        const newInner = buildInnerLines(configLine, imageLines, quotePrefix(lines[fenceStart]));
 
         const newLines = [
             ...lines.slice(0, innerStart),
@@ -295,7 +310,8 @@ export async function persistExcludeImageToSource(
         const newBlockLines = buildShrunkGroupBlockLines(lines, fenceStart, fenceEnd, remainingImageLines);
 
         // 被排除的图片放到图片组下方，上下各留一行空行
-        const excludedLines = ["", excludedImageLine, ""];
+        const prefix = quotePrefix(lines[fenceStart]);
+        const excludedLines = [prefix.trimEnd(), prefix + excludedImageLine, prefix.trimEnd()];
 
         const newLines = [
             ...lines.slice(0, fenceStart),
@@ -316,12 +332,7 @@ export async function persistExcludeImageToSource(
  *
  * @param imageLines - 目标图片组按目标顺序排列的图片 Markdown 行（含新拖入的这一张；
  *   调用方从当前 DOM 顺序收集，持久化层本身不接触 DOM）
- * @param sourcePath - 源图片所在文件路径；必须与目标图片组所在文件（ctx.sourcePath）一致，
- *   否则说明是跨文件拖拽（暂不支持），直接放弃，避免删错文件里的行
- * @param sourceLineIndex - 源图片所在行的行号（0 基，落盘前的文件行号）
- * @param sourceMatchIndex - 源图片是 sourceLineIndex 这一行里的第几个图片语法匹配项（0 基）。
- *   同一行可能写了不止一张图片，只移除这一张，同行其他图片/文字原样保留；
- *   只有整行确实除这张图片外别无内容时，才把整行一并删除。
+ * @param drag - 拖拽开始时记录的源文件、行号、行内匹配下标与图片语法，写入前再次校验。
  * @returns 是否成功写入。调用方（drag-sort.ts）在失败时需要把乐观插入的临时 wrapper 从
  *   DOM 中移除——否则会出现"图片显示进了图片组，但源位置的图片也没消失"的重复图片问题。
  */
@@ -330,10 +341,9 @@ export async function persistDragInsertToSource(
     plugin: ImgRowPlugin,
     ctx: MarkdownPostProcessorContext,
     el: HTMLElement,
-    sourcePath: string,
-    sourceLineIndex: number,
-    sourceMatchIndex: number,
+    drag: StandaloneDragPayload,
 ): Promise<boolean> {
+    const { sourcePath, lineIndex: sourceLineIndex, matchIndex: sourceMatchIndex } = drag;
     if (sourcePath !== ctx.sourcePath) return false;
 
     return enqueueFileOp(ctx.sourcePath, async () => {
@@ -343,7 +353,9 @@ export async function persistDragInsertToSource(
             return false;
         }
         const { file, content, lines, fenceStart, fenceEnd } = block;
-        if (sourceLineIndex < 0 || sourceLineIndex >= lines.length) {
+        if (sourceLineIndex < 0 || sourceLineIndex >= lines.length ||
+            (sourceLineIndex >= fenceStart && sourceLineIndex <= fenceEnd) ||
+            getImageMatches(lines[sourceLineIndex])[sourceMatchIndex]?.text !== drag.markdown) {
             notifyPersistFailure(t.persistence.moveIntoGroupFailed);
             return false;
         }
@@ -367,7 +379,7 @@ export async function persistDragInsertToSource(
         if (imageLines.length === 0) return false;
 
         const configLine = findConfigLine(lines.slice(innerStart, innerEnd));
-        const newInner = buildInnerLines(configLine, imageLines);
+        const newInner = buildInnerLines(configLine, imageLines, quotePrefix(lines[innerStart - 1]));
 
         const newLines = [
             ...lines.slice(0, innerStart),
@@ -397,29 +409,16 @@ export async function persistDragOutToSource(
     insertBefore: boolean,
 ): Promise<void> {
     await enqueueFileOp(groupDrag.sourcePath, async () => {
-        const file = plugin.app.vault.getAbstractFileByPath(groupDrag.sourcePath);
-        if (!(file instanceof TFile)) return;
-
-        const content = await readCurrentContent(plugin, file, groupDrag.el);
-        const lines = content.split("\n");
-
-        // el 可能在拖拽过程中因为这个代码块被重渲染（例如同一文件其他地方的编辑触发了整篇重新解析）
-        // 而失效；优先走 ctx.getSectionInfo，失败时退回按拖拽开始时记录的图片行快照在当前文件里
-        // 重新定位代码块，而不是静默放弃——避免"看起来拖出成功了，其实文件根本没变"。
-        const section = groupDrag.el.isConnected ? groupDrag.ctx.getSectionInfo(groupDrag.el) : null;
-        const located = section
-            ? { fenceStart: section.lineStart, fenceEnd: section.lineEnd }
-            : findImgsBlockBySnapshot(lines, groupDrag.imageLinesSnapshot);
-
-        if (!located) {
+        const block = await loadBlockContext(plugin, groupDrag.ctx, groupDrag.el, groupDrag.imageLinesSnapshot);
+        if (!block) {
             notifyPersistFailure(t.persistence.moveOutFailed);
             return;
         }
-        const { fenceStart, fenceEnd } = located; // fenceStart: ```imgs 这一行；fenceEnd: ``` 这一行
-        if (fenceStart < 0 || fenceEnd >= lines.length || fenceStart > fenceEnd) return;
+        const { file, content, lines, fenceStart, fenceEnd } = block;
 
         // 目标位置必须落在原代码块范围之外，否则视为无效目标（理论上不会发生：
         // editor-drop-target.ts 已经在 DOM 层面排除了落在图片组容器内部的情况，这里是防御）
+        if (targetLineIndex < 0 || targetLineIndex >= lines.length) return;
         if (targetLineIndex >= fenceStart && targetLineIndex <= fenceEnd) return;
 
         // 剩余图片直接由拖拽开始时记录的快照计算（按下标而不是按文本内容剔除被拖出的那一张，
@@ -438,7 +437,7 @@ export async function persistDragOutToSource(
         // 目标行在原代码块之后时，要按整块的行数差做偏移修正；目标行在原代码块之前则不受影响
         const adjustedTargetIndex = targetLineIndex > fenceEnd ? targetLineIndex + delta : targetLineIndex;
         const insertAt = insertBefore ? adjustedTargetIndex : adjustedTargetIndex + 1;
-        newLines.splice(insertAt, 0, groupDrag.markdown);
+        newLines.splice(insertAt, 0, quotePrefix(lines[targetLineIndex]) + groupDrag.markdown);
 
         await writeFileContent(plugin, file, groupDrag.el, content, newLines.join("\n"));
     });
